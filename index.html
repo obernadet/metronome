@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a0f1e">
+<title>Métronome</title>
+<style>
+/* Télécommande Bluetooth du métronome lumineux (service UART Nordic, voir metronome.ino) */
+:root{--fond:#0a0f1e;--carte:#141b30;--trait:#26304d;--encre:#eef2ff;--doux:#9aa6c8;--bleu:#2f7bff;--bleu2:#82dcff;--rouge:#ff3b3b;--vert:#2ee66b;--etroite:"Roboto Condensed","sans-serif-condensed","Arial Narrow",sans-serif}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--fond);color:var(--encre);font:16px/1.5 system-ui,Roboto,sans-serif;overflow-x:clip}
+main{max-width:560px;margin:0 auto;padding:16px 16px 40px}
+h1{font:700 28px/1.05 var(--etroite);margin:0}
+h2{font:600 15px/1.2 system-ui,Roboto,sans-serif;color:var(--doux);margin:0 0 10px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+button{font:inherit;color:inherit;background:var(--carte);border:1px solid var(--trait);border-radius:12px;min-height:48px;padding:0 14px;cursor:pointer;touch-action:manipulation}
+button:focus-visible,input:focus-visible{outline:3px solid var(--bleu2);outline-offset:2px}
+button:active{transform:scale(.97)}
+button.actif{background:var(--bleu);border-color:var(--bleu);color:#fff;font-weight:600}
+button:disabled{opacity:.4;cursor:default}
+#connexion{background:var(--bleu);border-color:var(--bleu);color:#fff;font-weight:600}
+#connexion.ok{background:transparent;color:var(--vert);border-color:var(--vert)}
+section{background:var(--carte);border:1px solid var(--trait);border-radius:16px;padding:14px;margin-top:12px}
+.rangee{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:8px}
+/* Barre de 8 LEDs : le dessin principal, elle reflète le tempo et le mode choisis */
+#barre{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;padding:14px;background:#05070f;border-radius:14px;border:1px solid var(--trait)}
+#barre i{aspect-ratio:1;border-radius:50%;background:#1a2036;transition:background .06s}
+#tempo{text-align:center;padding:18px 0 6px}
+#bpm{font:700 clamp(96px,30vw,150px)/.9 var(--etroite);letter-spacing:-2px}
+#bpm small{font-size:.22em;letter-spacing:0;color:var(--doux);margin-left:6px}
+#etat{color:var(--doux);margin-top:6px;min-height:24px}
+.reglage{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}
+.reglage button{font:700 22px var(--etroite)}
+input[type=range]{width:100%;height:44px;accent-color:var(--bleu);margin:8px 0 0}
+#marche{width:100%;min-height:64px;font:700 26px var(--etroite);margin-top:12px;background:var(--vert);border-color:var(--vert);color:#04140a}
+#marche.arret{background:var(--rouge);border-color:var(--rouge);color:#fff}
+#tap{width:100%;margin-top:8px}
+.presets button{font:700 24px/1 var(--etroite);min-height:64px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.presets small{font:400 12px system-ui,Roboto,sans-serif;opacity:.8}
+#memoriser{width:100%;margin-top:8px}
+.modes{grid-template-columns:repeat(auto-fit,minmax(96px,1fr))}
+.ligne{display:flex;justify-content:space-between;align-items:baseline}
+#aide{color:var(--doux);font-size:14px}
+#alerte{display:none;background:#3a1420;border:1px solid var(--rouge);border-radius:12px;padding:12px;margin-bottom:12px}
+#journal{font:13px/1.4 ui-monospace,monospace;color:var(--doux);white-space:pre-wrap;max-height:140px;overflow:auto;margin:8px 0 0}
+details summary{cursor:pointer;color:var(--doux);font-size:14px;min-height:44px;display:flex;align-items:center}
+@media(prefers-reduced-motion:reduce){#barre i{transition:none}button:active{transform:none}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Métronome</h1>
+    <button id="connexion" type="button">Se connecter</button>
+  </header>
+
+  <div id="alerte"></div>
+
+  <div id="barre" aria-hidden="true"></div>
+
+  <section id="tempo" aria-live="polite">
+    <div id="bpm">--<small>BPM</small></div>
+    <div id="etat">Non connecté</div>
+    <div class="reglage">
+      <button type="button" data-delta="--" aria-label="Moins 5 BPM">−5</button>
+      <button type="button" data-delta="-" aria-label="Moins 1 BPM">−1</button>
+      <button type="button" data-delta="+" aria-label="Plus 1 BPM">+1</button>
+      <button type="button" data-delta="++" aria-label="Plus 5 BPM">+5</button>
+    </div>
+    <input id="curseur" type="range" min="40" max="208" value="60" aria-label="Tempo">
+    <button id="marche" type="button">Arrêter</button>
+    <button id="tap" type="button">Taper le tempo</button>
+  </section>
+
+  <section>
+    <h2>Préréglages</h2>
+    <div class="rangee presets" id="presets"></div>
+    <button id="memoriser" type="button">Mémoriser le tempo dans P1</button>
+  </section>
+
+  <section>
+    <h2>Temps par mesure</h2>
+    <div class="rangee" id="mesures"></div>
+  </section>
+
+  <section>
+    <h2>Affichage de la barre</h2>
+    <div class="rangee modes" id="modes"></div>
+  </section>
+
+  <section>
+    <div class="ligne"><h2>Luminosité</h2><span id="lumValeur">–</span></div>
+    <input id="lum" type="range" min="1" max="9" value="6" aria-label="Luminosité">
+  </section>
+
+  <section>
+    <p id="aide">Chrome sur Android, Bluetooth activé. Le métronome doit être allumé : il s'appelle « Metronome ». La barre ci-dessus imite celle du pupitre, sans être synchronisée avec elle.</p>
+    <details>
+      <summary>Messages échangés</summary>
+      <div id="journal"></div>
+    </details>
+  </section>
+</main>
+
+<script>
+{
+  // ---------- Protocole (identique à metronome.ino) ----------
+  const UUID_SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";   // service UART Nordic
+  const UUID_RX = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";        // on écrit ici
+  const UUID_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";        // la carte notifie ici
+  const MESURES = [2, 3, 4, 6];
+  const MODES = ["Dégradé", "Flash", "Remplissage", "Balancier", "Pulsation"];
+  const BPM_MIN = 40, BPM_MAX = 208;
+  // Commandes qui affichent un nombre sur la barre (0,6 s bloquantes côté carte) : attendre avant la suivante
+  const LENTES = /^(P|M|S|W)/;
+
+  const $ = id => document.getElementById(id);
+  const etat = { bpm: null, preset: 0, mode: 0, mesure: 4, marche: true, presets: [60, 80, 100, 120], lum: 6 };
+  let appareil = null, rx = null, tampon = "", voulu = true;
+
+  // ---------- Affichage ----------
+  $("barre").innerHTML = "<i></i>".repeat(8);
+  const leds = [...$("barre").children];
+  $("presets").innerHTML = [0, 1, 2, 3].map(i => `<button type="button" data-p="${i}">P${i + 1}<small>–</small></button>`).join("");
+  $("mesures").innerHTML = MESURES.map(n => `<button type="button" data-s="${n}">${n}</button>`).join("");
+  $("modes").innerHTML = MODES.map((m, i) => `<button type="button" data-m="${i}">${m}</button>`).join("");
+
+  function journal(texte) {
+    const j = $("journal");
+    j.textContent = (j.textContent + texte + "\n").split("\n").slice(-30).join("\n");
+    j.scrollTop = j.scrollHeight;
+  }
+
+  function dessiner() {
+    const connecte = !!rx;
+    $("bpm").firstChild.textContent = etat.bpm ?? "--";
+    $("etat").textContent = connecte
+      ? `P${etat.preset + 1} · ${etat.mesure} temps · ${MODES[etat.mode]}`
+      : (appareil ? "Reconnexion…" : "Non connecté");
+    if (document.activeElement !== $("curseur") && etat.bpm) $("curseur").value = etat.bpm;
+    $("marche").textContent = etat.marche ? "Arrêter" : "Démarrer";
+    $("marche").classList.toggle("arret", etat.marche);
+    document.querySelectorAll("[data-p]").forEach(b => {
+      b.classList.toggle("actif", +b.dataset.p === etat.preset);
+      b.querySelector("small").textContent = etat.presets[b.dataset.p] + " BPM";
+    });
+    document.querySelectorAll("[data-s]").forEach(b => b.classList.toggle("actif", +b.dataset.s === etat.mesure));
+    document.querySelectorAll("[data-m]").forEach(b => b.classList.toggle("actif", +b.dataset.m === etat.mode));
+    $("memoriser").textContent = `Mémoriser ${etat.bpm ?? "le tempo"}${etat.bpm ? " BPM" : ""} dans P${etat.preset + 1}`;
+    $("lum").value = etat.lum;
+    $("lumValeur").textContent = etat.lum + " / 9";
+    $("connexion").textContent = connecte ? "Connecté" : "Se connecter";
+    $("connexion").classList.toggle("ok", connecte);
+    document.querySelectorAll("main section button, main section input").forEach(e => { e.disabled = !connecte; });
+  }
+
+  // ---------- Barre simulée (aperçu du mode, pas synchronisé avec la carte) ----------
+  let numTemps = 0, debut = performance.now();
+  const couleur = (r, g, b, k = 1) => `rgb(${r * k | 0},${g * k | 0},${b * k | 0})`;
+  function animer(t) {
+    requestAnimationFrame(animer);
+    const duree = 60000 / (etat.bpm || 60);
+    if (!rx || !etat.marche) { leds.forEach((l, i) => l.style.background = i === 0 && rx ? "#555" : "#1a2036"); return; }
+    if (t - debut >= duree) { debut += duree * Math.floor((t - debut) / duree); numTemps = (numTemps + 1) % etat.mesure; }
+    const p = (t - debut) / duree, premier = numTemps === 0, n = etat.mesure;
+    leds.forEach((l, i) => {
+      let c = "#1a2036";
+      if (etat.mode === 0) {                       // Dégradé : nuance de bleu selon le temps
+        const x = numTemps / (n - 1);
+        c = couleur(130 * x, 220 * x, 200 + 55 * x);
+      } else if (etat.mode === 1) {                // Flash : rouge au premier temps, vert ensuite
+        if (t - debut < 60) c = premier ? couleur(255, 0, 0) : couleur(0, 255, 0);
+      } else if (etat.mode === 2) {                // Remplissage
+        if (i < Math.floor((numTemps + 1) * 8 / n)) c = couleur(0, 230, 90);
+      } else if (etat.mode === 3) {                // Balancier
+        let pos = Math.floor(p * 7.999);
+        if (numTemps % 2) pos = 7 - pos;
+        if (i === pos) c = premier ? couleur(255, 0, 0) : couleur(0, 200, 255);
+      } else {                                     // Pulsation
+        const k = 1 - p * 0.92;
+        c = premier ? couleur(255, 0, 0, k) : couleur(0, 150, 255, k);
+      }
+      l.style.background = c;
+    });
+  }
+  requestAnimationFrame(animer);
+
+  // ---------- Envoi des commandes, une à la fois ----------
+  const file = [];
+  let occupe = false;
+  const pause = ms => new Promise(r => setTimeout(r, ms));
+  function envoyer(cmd) {
+    if (!rx) return;
+    if (/^T\d/.test(cmd)) {                         // un seul tempo en attente : le plus récent
+      const i = file.findIndex(c => /^T\d/.test(c));
+      if (i >= 0) { file[i] = cmd; return; }
+    }
+    file.push(cmd);
+    vider();
+  }
+  async function vider() {
+    if (occupe) return;
+    occupe = true;
+    while (file.length && rx) {
+      const cmd = file.shift();
+      try {
+        await rx.writeValueWithResponse(new TextEncoder().encode(cmd));
+        journal("→ " + cmd);
+      } catch (e) { journal("échec " + cmd + " : " + e.message); }
+      await pause(LENTES.test(cmd) ? 900 : 80);
+    }
+    occupe = false;
+  }
+
+  // ---------- Réception ----------
+  function recevoir(ligne) {
+    journal("← " + ligne);
+    let m;
+    if ((m = ligne.match(/^(\d+)bpm P(\d) M(\d) (\d)T (ON|OFF)/))) {
+      const ancienMode = etat.mode, ancienneMesure = etat.mesure;
+      Object.assign(etat, { bpm: +m[1], preset: m[2] - 1, mode: m[3] - 1, mesure: +m[4], marche: m[5] === "ON" });
+      if (ancienMode !== etat.mode || ancienneMesure !== etat.mesure) { numTemps = 0; debut = performance.now(); }
+    } else if ((m = ligne.match(/^P (\d+) (\d+) (\d+) (\d+)/))) {
+      etat.presets = m.slice(1, 5).map(Number);
+    } else if ((m = ligne.match(/^Lum (\d)\/9/))) {
+      etat.lum = +m[1];
+    }
+    dessiner();
+  }
+  function surNotification(ev) {
+    tampon += new TextDecoder().decode(ev.target.value);
+    let i;
+    while ((i = tampon.indexOf("\n")) >= 0) {
+      const ligne = tampon.slice(0, i).trim();
+      tampon = tampon.slice(i + 1);
+      if (ligne) recevoir(ligne);
+    }
+  }
+
+  // ---------- Connexion Bluetooth ----------
+  function alerte(texte) { $("alerte").textContent = texte; $("alerte").style.display = texte ? "block" : "none"; }
+
+  async function brancher() {
+    const serveur = await appareil.gatt.connect();
+    const service = await serveur.getPrimaryService(UUID_SERVICE);
+    const tx = await service.getCharacteristic(UUID_TX);
+    rx = await service.getCharacteristic(UUID_RX);
+    tx.addEventListener("characteristicvaluechanged", surNotification);
+    await tx.startNotifications();
+    tampon = "";
+    alerte("");
+    dessiner();
+    envoyer("?");                                  // demande l'état complet
+  }
+
+  async function connecter() {
+    if (rx) { voulu = false; appareil.gatt.disconnect(); return; }   // second appui : déconnexion
+    try {
+      appareil = await navigator.bluetooth.requestDevice({
+        filters: [{ services: [UUID_SERVICE] }, { name: "Metronome" }],
+        optionalServices: [UUID_SERVICE]
+      });
+      appareil.addEventListener("gattserverdisconnected", perdu);
+      voulu = true;
+      await brancher();
+    } catch (e) {
+      if (e.name !== "NotFoundError") alerte("Connexion impossible : " + e.message);   // NotFoundError = fenêtre fermée
+      dessiner();
+    }
+  }
+
+  async function perdu() {
+    rx = null; file.length = 0;
+    dessiner();
+    if (!voulu) { appareil = null; dessiner(); return; }
+    for (let essai = 1; essai <= 5 && voulu; essai++) {   // le métronome redevient visible tout seul
+      await pause(1000 * essai);
+      try { await brancher(); return; } catch (e) { journal("reconnexion " + essai + " : " + e.message); }
+    }
+    appareil = null;
+    alerte("Métronome perdu. Vérifie qu'il est allumé, puis touche « Se connecter ».");
+    dessiner();
+  }
+
+  // ---------- Taper le tempo ----------
+  let frappes = [];
+  function taper() {
+    const t = performance.now();
+    if (frappes.length && t - frappes[frappes.length - 1] > 2000) frappes = [];
+    frappes.push(t);
+    frappes = frappes.slice(-5);
+    if (frappes.length < 3) { $("tap").textContent = "Encore…"; return; }
+    const ecart = (frappes[frappes.length - 1] - frappes[0]) / (frappes.length - 1);
+    const bpm = Math.min(BPM_MAX, Math.max(BPM_MIN, Math.round(60000 / ecart)));
+    $("tap").textContent = `Taper le tempo · ${bpm}`;
+    envoyer("T" + bpm);
+  }
+
+  // ---------- Événements ----------
+  $("connexion").addEventListener("click", connecter);
+  document.querySelectorAll("[data-delta]").forEach(b => b.addEventListener("click", () => envoyer(b.dataset.delta)));
+  $("curseur").addEventListener("input", e => { $("bpm").firstChild.textContent = e.target.value; envoyer("T" + e.target.value); });
+  $("curseur").addEventListener("change", e => envoyer("T" + e.target.value));
+  $("marche").addEventListener("click", () => envoyer("G"));
+  $("tap").addEventListener("click", taper);
+  $("presets").addEventListener("click", e => { const b = e.target.closest("[data-p]"); if (b) envoyer("P" + (+b.dataset.p + 1)); });
+  $("memoriser").addEventListener("click", () => envoyer("W"));
+  $("mesures").addEventListener("click", e => { const b = e.target.closest("[data-s]"); if (b) envoyer("S" + b.dataset.s); });
+  $("modes").addEventListener("click", e => { const b = e.target.closest("[data-m]"); if (b) envoyer("M" + (+b.dataset.m + 1)); });
+  $("lum").addEventListener("input", e => { $("lumValeur").textContent = e.target.value + " / 9"; });
+  $("lum").addEventListener("change", e => { etat.lum = +e.target.value; envoyer("L" + e.target.value); });
+
+  if (!navigator.bluetooth) {
+    alerte("Ce navigateur ne connaît pas le Bluetooth web. Ouvre cette page dans Chrome sur Android (pas Firefox, pas iPhone), à une adresse en https://.");
+    $("connexion").disabled = true;
+  }
+  dessiner();
+}
+</script>
+</body>
+</html>
