@@ -241,7 +241,24 @@ details summary{cursor:pointer;color:var(--doux);font-size:14px;min-height:44px;
   // ---------- Connexion Bluetooth ----------
   function alerte(texte) { $("alerte").textContent = texte; $("alerte").style.display = texte ? "block" : "none"; }
 
+  let enCours = false;                             // vrai pendant une tentative : perdu() ne s'en mêle pas
   async function brancher() {
+    enCours = true;
+    try {
+      for (let essai = 1; ; essai++) {             // Android rate souvent la première connexion
+        try { await ouvrir(); return; }
+        catch (e) {
+          journal(`tentative ${essai} : ${e.name} ${e.message}`);
+          rx = null;
+          try { appareil.gatt.disconnect(); } catch (_) {}
+          if (essai >= 3) throw e;
+          await pause(600 * essai);
+        }
+      }
+    } finally { enCours = false; }
+  }
+
+  async function ouvrir() {
     const serveur = await appareil.gatt.connect();
     const service = await serveur.getPrimaryService(UUID_SERVICE);
     const tx = await service.getCharacteristic(UUID_TX);
@@ -261,16 +278,24 @@ details summary{cursor:pointer;color:var(--doux);font-size:14px;min-height:44px;
         filters: [{ services: [UUID_SERVICE] }, { name: "Metronome" }],
         optionalServices: [UUID_SERVICE]
       });
-      appareil.addEventListener("gattserverdisconnected", perdu);
-      voulu = true;
+    } catch (e) {                                  // fenêtre de choix fermée sans choisir : rien à signaler
+      if (e.name !== "NotFoundError") alerte("Bluetooth indisponible : " + e.message);
+      return;
+    }
+    appareil.addEventListener("gattserverdisconnected", perdu);
+    voulu = true;
+    $("etat").textContent = "Connexion…";
+    try {
       await brancher();
     } catch (e) {
-      if (e.name !== "NotFoundError") alerte("Connexion impossible : " + e.message);   // NotFoundError = fenêtre fermée
+      voulu = false; appareil = null;
+      alerte(`Connexion impossible (${e.name} : ${e.message}). Vérifie que le métronome est allumé et qu'aucune autre appli (Serial Bluetooth Terminal) n'y est connectée, puis réessaie.`);
       dessiner();
     }
   }
 
   async function perdu() {
+    if (enCours) return;                           // échec pendant une tentative : géré par brancher()
     rx = null; file.length = 0;
     dessiner();
     if (!voulu) { appareil = null; dessiner(); return; }
